@@ -68,9 +68,9 @@ except Exception:
     _pyttsx3 = None
 
 APP_NAME = "KinoWright"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.0 (28.11.2026)"
 NATIVE_EXT = ".kwx"
-NATIVE_EXTS = (".kwx", ".osf")
+NATIVE_EXTS = (".kwx")
 TB_ICON = 16
 MENU_ICON = 16
 BASE_PT = 12
@@ -2034,10 +2034,10 @@ def script_font_spec(frame, family=None):
     return face, base_pt
 
 
-DEFAULT_FONT_LABEL = "Courier PP Scriptwriter (default)"
+DEFAULT_FONT_LABEL = "Courier KinoWright (default)"
 FONT_SAMPLE = [(15, "INT. LIGHTHOUSE - NIGHT", ""), (15, "The lamp sweeps across the black water.", ""),
                (37, "MARA", ""), (31, "(quietly)", ""),
-               (25, "Pack my box with five dozen", ""), (25, "liquor jugs.  Bold  Italic", "bi"),
+               (25, "Sphinx of black quartz,", ""), (25, "judge my vow.  Bold  Italic", "bi"),
                (15, "0123456789  ,.;:!?\"'()-", "")]
 
 
@@ -2139,7 +2139,7 @@ class FontDialog(wx.Dialog):
         q = self.search.GetValue().strip().lower()
         mono_only = self.mono.GetValue()
         rows = [(FONT_SAME, self.same_label)] if (self.same_label and not q) else []
-        if not q or q in "courier pp scriptwriter default":
+        if not q or q in "Courier KinoWright default":
             rows.append(("", DEFAULT_FONT_LABEL))
         for name, is_mono in self.families:
             if mono_only and not is_mono and name.lower() != want:
@@ -2179,7 +2179,7 @@ class FontDialog(wx.Dialog):
                     msg = ("Proportional font: text still wraps on the usual 10-characters-per-inch grid, so "
                            "lines can look narrower or wider than usual and centred / right-aligned text is approximate.")
             else:
-                msg = "The default screenplay font (Courier PP Scriptwriter, 12 pt, 10 characters per inch)."
+                msg = "The default screenplay font (Courier KinoWright, 12 pt, 10 characters per inch)."
         self.note.SetLabel(msg)
         self.note.Wrap(430)
         self.Layout()
@@ -12463,38 +12463,26 @@ class MainFrame(wx.Frame):
             dlg.ShowModal()
 
     def on_about(self, evt):
-        dlg = wx.Dialog(self, title=S('DIALOG_TITLES', 'about', APP_NAME=APP_NAME))
-        root = wx.BoxSizer(wx.VERTICAL)
-        title = wx.StaticText(dlg, label=f"{APP_NAME} {APP_VERSION}")
-        f = title.GetFont()
-        f.SetWeight(wx.FONTWEIGHT_BOLD)
-        f.SetPointSize(f.GetPointSize() + 3)
-        title.SetFont(f)
-        root.Add(title, 0, wx.ALL, 12)
-        root.Add(wx.StaticText(dlg, label=S('DIALOG_LABELS', 'a_free_open_screenwriting_application')), 0, wx.LEFT | wx.RIGHT, 12)
-        root.Add(wx.StaticText(dlg, label=f"(C) {datetime.date.today().year}"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
-
-        def section(heading, name, url, extra=None):
-            hdr = wx.StaticText(dlg, label=heading)
-            hf = hdr.GetFont()
-            hf.SetWeight(wx.FONTWEIGHT_BOLD)
-            hdr.SetFont(hf)
-            root.Add(hdr, 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
-            root.Add(wx.adv.HyperlinkCtrl(dlg, wx.ID_ANY, name, url), 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
-            for label, link in (extra or []):
-                root.Add(wx.adv.HyperlinkCtrl(dlg, wx.ID_ANY, label, link), 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
-
-        section("Additional libraries", "wxPython - https://wxpython.org/", "https://wxpython.org/",
-                [("wxPython license - https://wxpython.org/pages/license/", "https://wxpython.org/pages/license/")])
-        section("Icons", "Icons by Icons8 - https://icons8.com/", "https://icons8.com/",
-                [("Icons8 license - https://icons8.com/license", "https://icons8.com/license")])
-
-        btns = dlg.CreateStdDialogButtonSizer(wx.OK)
-        root.Add(btns, 0, wx.ALL | wx.ALIGN_RIGHT, 12)
-        dlg.SetSizerAndFit(root)
-        dlg.CentreOnParent()
-        dlg.ShowModal()
-        dlg.Destroy()
+        info = wx.adv.AboutDialogInfo()
+        info.SetName(APP_NAME)
+        info.SetVersion(APP_VERSION)
+        info.SetDescription(S('DIALOG_LABELS', 'a_free_open_screenwriting_application') + "\n\n"
+                            "Additional component information:\n"
+                            "wxPython library - https://wxpython.org/\n"
+                            "Hunspell spell checker - https://hunspell.github.io\n"
+                            "Icons by Icons8 - https://icons8.com/")
+        info.SetCopyright(f"(C) {datetime.date.today().year} {APP_NAME}")
+        info.SetWebSite("https://kinowright.pages.dev/license", f"{APP_NAME} License")
+        try:
+            bmp = wx.Bitmap()
+            bmp.CopyFromIcon(self._app_icon())
+            img = bmp.ConvertToImage().Rescale(48, 48, wx.IMAGE_QUALITY_HIGH)
+            ic = wx.Icon()
+            ic.CopyFromBitmap(wx.Bitmap(img))
+            info.SetIcon(ic)
+        except Exception:
+            pass
+        wx.adv.AboutBox(info, self)
 
     def open_find(self, replace):
         if self._find_dlg:

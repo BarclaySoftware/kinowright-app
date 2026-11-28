@@ -2362,10 +2362,10 @@ _font_index = None
 _fit_cache = {}
 
 FONT_DIR = None
-BUNDLED_FONT_FILES = {(False, False): "CourierPPScriptwriter-Regular.ttf",
-                      (True, False): "CourierPPScriptwriter-Bold.ttf",
-                      (False, True): "CourierPPScriptwriter-Italic.ttf",
-                      (True, True): "CourierPPScriptwriter-BoldItalic.ttf"}
+BUNDLED_FONT_FILES = {(False, False): "CourierKinoWright-Regular.ttf",
+                      (True, False): "CourierKinoWright-Bold.ttf",
+                      (False, True): "CourierKinoWright-Italic.ttf",
+                      (True, True): "CourierKinoWright-BoldItalic.ttf"}
 _bundled = None
 
 
@@ -2700,7 +2700,7 @@ class _PdfFonts:
                 self._open()
             except Exception as ex:
                 self.slots = None
-                self.warnings.append(f"The font \"{self.family or 'Courier PP Scriptwriter'}\" "
+                self.warnings.append(f"The font \"{self.family or 'Courier KinoWright'}\" "
                                      f"could not be embedded ({ex}); the PDF uses Courier instead.")
 
     @property
