@@ -16,5 +16,5 @@ Tell us your job and any projects you've worked on!
 **Testimonial**
 Please write your testimonial here!
 
-**Consent*
+**Consent**
 - [ ] I consent to have my name and testimonial potentially be used on the KinoWright website
