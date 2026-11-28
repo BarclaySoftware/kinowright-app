@@ -9943,7 +9943,7 @@ class MainFrame(wx.Frame):
         mi(m, "shortcuts", "&Keyboard Shortcuts", self.on_shortcuts, "F1", "help")
         mi(m, "homepage", "&Homepage", self.on_open_homepage, "", "homepage", help="Open the homepage for KinoWright")
         mi(m, "dictionaries", "&Download spellcheck dictionaries", self.on_open_dictionaries, "", "dictionaries", help="Open a GitHub repo with dictionaries for the spellchecker")
-        mi(m, "update", "Check for &updates", self.on_open_updates, "", "updates", help="Check for the newest version of PPS")
+        mi(m, "update", "Check for &updates", self.on_open_updates, "", "updates", help="Check for the newest version of KinoWright")
         mi(m, "about", "&About " + APP_NAME, self.on_about, "", "about", wid=wx.ID_ABOUT)
         mb.Append(m, T("&Help"))
         self._fill_format_menu()

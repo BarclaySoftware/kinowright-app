@@ -1,5 +1,5 @@
 # Build KinoWright from Python source code
-Below are the steps you need to take in order to build PPS on your host system. For official Windows binaries, visit the PPS website. Users of macOS and Linux must build the apps from source on their own machines at this time.
+Below are the steps you need to take in order to build KinoWright on your host system. For official Windows binaries, visit the KinoWright website. Users of macOS and Linux must build the apps from source on their own machines at this time.
 
 ## Windows
 ```python
