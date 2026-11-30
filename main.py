@@ -855,36 +855,59 @@ def _view_icon(key, size):
 _ui_scale_cache = []
 
 
-def ui_scale():
+def _system_dpi_scale():
+    """Process/system DPI scale straight from Windows (independent of any wx window)."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        get = getattr(u, "GetDpiForSystem", None)
+        if get:
+            return float(get()) / 96.0
+        hdc = u.GetDC(0)
+        try:
+            return float(ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)) / 96.0   # LOGPIXELSX
+        finally:
+            u.ReleaseDC(0, hdc)
+    except Exception:
+        return 1.0
+
+
+def ui_scale(win=None):
     """Factor that turns a logical (DIP) size into bitmap pixels.
 
     macOS / GTK3 use logical window coordinates, so the factor is the backing-store scale (2.0 on
     Retina) and bitmaps carry a scale factor.  Windows coordinates are already physical pixels and
-    GetContentScaleFactor() is always 1.0 there, so the factor must come from the DPI instead."""
+    GetContentScaleFactor() is always 1.0 there, so the factor must come from the DPI instead.
+    Pass the real main window as `win` so the scale of the monitor it is on is used."""
+    if win is not None:
+        _ui_scale_cache.clear()
     if not _ui_scale_cache:
-        sf, tmp = 1.0, None
+        sf, tmp, ok = 1.0, None, False
         try:
-            app = wx.GetApp()
-            win = app.GetTopWindow() if app else None
+            if win is None:
+                app = wx.GetApp()
+                win = app.GetTopWindow() if app else None
             if win is None:
                 tmp = win = wx.Frame(None)
             if sys.platform == "win32":
                 get = getattr(win, "GetDPIScaleFactor", None)
                 sf = float(get()) if get else win.GetDPI().x / 96.0
+                sf = max(sf, _system_dpi_scale())
             else:
                 sf = float(win.GetContentScaleFactor())
+            ok = True
         except Exception:
-            try:
-                sf = wx.Display().GetPPI().x / 96.0 if sys.platform == "win32" else 1.0
-            except Exception:
-                sf = 1.0
+            sf = _system_dpi_scale() if sys.platform == "win32" else 1.0
         finally:
             if tmp is not None:
                 try:
                     tmp.Destroy()
                 except Exception:
                     pass
-        _ui_scale_cache.append(max(1.0, sf))
+        sf = max(1.0, sf)
+        if not ok:
+            return sf          # a failed probe is never cached
+        _ui_scale_cache.append(sf)
     return _ui_scale_cache[0]
 
 
@@ -11624,9 +11647,16 @@ class MainFrame(wx.Frame):
         """The window moved to a monitor with another scale: redo icons, fonts and ribbon metrics."""
         try:
             if not self.IsShown() or self.GetSizer() is None or getattr(self, "tb", None) is None:
+                _ui_scale_cache.clear()
+                _icon_cache.clear()
                 return
+            before = _ui_scale_cache[0] if _ui_scale_cache else None
             _ui_scale_cache.clear()
             _icon_cache.clear()
+            now = ui_scale(self)
+            if before is not None and abs(before - now) < 0.01 and not getattr(self, "_force_icon_rebuild", False):
+                return
+            self._force_icon_rebuild = False
             self.rebuild_toolbar()
         except RuntimeError:
             pass
@@ -15889,6 +15919,7 @@ class KinoWrightApp(wx.App):
             self.frame.Show()
             self.frame.Raise()
             self.frame.Update()
+            self.frame._refresh_dpi()
             wx.CallAfter(after_ready)
 
         def after_ready():
