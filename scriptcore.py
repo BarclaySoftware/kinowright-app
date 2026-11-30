@@ -890,6 +890,9 @@ class Element:
     plock_c: int = 0
     sub: bool = False
     autobreak: bool = field(default=False, repr=False, compare=False)
+    uid: str = field(default="", repr=False, compare=False)
+    tags: list = field(default_factory=list)
+    tsnap: object = field(default=None, repr=False, compare=False)
 
     def clone(self):
         e = Element(self.kind, self.text, self.rev, list(self.fmt), self.omit, self.dual,
@@ -897,8 +900,27 @@ class Element:
         e.note, e.synopsis, e.card, e.pbreak = self.note, self.synopsis, self.card, self.pbreak
         e.snum, e.plock, e.plock_c = self.snum, self.plock, self.plock_c
         e.sub = self.sub
+        e.uid = self.uid
+        e.tags = [list(t) for t in self.tags]
+        e.tsnap = self.text if e.tags else None
         e.img = dict(self.img) if isinstance(self.img, dict) else None
         return e
+
+
+def new_uid():
+    import uuid
+    return uuid.uuid4().hex[:12]
+
+
+def ensure_uids(elements):
+    seen = set()
+    for e in elements:
+        if not e.uid or e.uid in seen:
+            e.uid = new_uid()
+            while e.uid in seen:
+                e.uid = new_uid()
+        seen.add(e.uid)
+    return elements
 
 
 PLAIN = (0, "", "")
@@ -1000,6 +1022,289 @@ def settle_revisions(elements):
         elif el.revmap:
             el.rev = max(el.revmap)
         el.snap = (el.text, el.rev)
+
+
+TAG_DEFAULT_CATS = (("Cast Members", "#FFB3B3"), ("Props", "#FFD27F"), ("Wardrobe", "#C9B3FF"),
+                    ("Vehicles", "#9FD3FF"), ("Special Effects", "#FFA3E0"), ("Makeup & Hair", "#FFC9DE"),
+                    ("Set Dressing", "#BDE8A5"), ("Sound", "#A8EBE0"), ("Animals", "#E6D3A3"),
+                    ("Stunts", "#FF9F80"), ("Extras", "#D5D5D5"))
+TAG_COLORS = ("#FFB3B3", "#FFD27F", "#FFF08A", "#BDE8A5", "#A8EBE0", "#9FD3FF", "#C9B3FF", "#FFA3E0",
+              "#E6D3A3", "#FF9F80", "#D5D5D5", "#B8C4FF")
+
+
+def tag_book(meta):
+    tb = meta.get("tags")
+    if not isinstance(tb, dict) or not isinstance(tb.get("cats"), list) or not isinstance(tb.get("items"), list):
+        tb = {"cats": [{"id": "c%d" % i, "name": n, "color": c} for i, (n, c) in enumerate(TAG_DEFAULT_CATS, 1)],
+              "items": [], "show": True}
+        meta["tags"] = tb
+    tb.setdefault("show", True)
+    return tb
+
+
+def tags_shown(meta):
+    tb = (meta or {}).get("tags")
+    return isinstance(tb, dict) and bool(tb.get("items")) and bool(tb.get("show", True))
+
+
+def tag_cat(tb, cid):
+    return next((c for c in tb["cats"] if c.get("id") == cid), None)
+
+
+def tag_item(tb, tid):
+    return next((t for t in tb["items"] if t.get("id") == tid), None)
+
+
+def tag_colors(meta):
+    tb = (meta or {}).get("tags")
+    if not isinstance(tb, dict):
+        return {}
+    cols = {c.get("id"): c.get("color") or "#FFF08A" for c in tb.get("cats", [])}
+    return {t.get("id"): cols[t.get("cat")] for t in tb.get("items", []) if t.get("cat") in cols}
+
+
+def tag_new_cat(tb, name, color=""):
+    name = " ".join((name or "").split())
+    for c in tb["cats"]:
+        if c["name"].casefold() == name.casefold():
+            return c
+    used = {c.get("color") for c in tb["cats"]}
+    color = color or next((c for c in TAG_COLORS if c not in used), TAG_COLORS[len(tb["cats"]) % len(TAG_COLORS)])
+    cat = {"id": "c" + new_uid()[:8], "name": name, "color": color}
+    tb["cats"].append(cat)
+    return cat
+
+
+def tag_new_item(tb, name, cat_id):
+    name = " ".join((name or "").split())
+    for t in tb["items"]:
+        if t["cat"] == cat_id and t["name"].casefold() == name.casefold():
+            return t
+    item = {"id": "t" + new_uid()[:8], "name": name, "cat": cat_id}
+    tb["items"].append(item)
+    return item
+
+
+def tag_delete_items(elements, tb, ids):
+    ids = set(ids)
+    tb["items"] = [t for t in tb["items"] if t.get("id") not in ids]
+    for el in elements:
+        if any(sp[2] in ids for sp in el.tags):
+            tags_set(el, [sp for sp in el.tags if sp[2] not in ids])
+
+
+def tag_delete_cat(elements, tb, cid):
+    tag_delete_items(elements, tb, [t["id"] for t in tb["items"] if t.get("cat") == cid])
+    tb["cats"] = [c for c in tb["cats"] if c.get("id") != cid]
+
+
+def tag_merge_items(elements, tb, src, dst):
+    for el in elements:
+        if any(sp[2] == src for sp in el.tags):
+            tags_set(el, [[a, z, dst if t == src else t] for a, z, t in el.tags])
+            _merge_same_tag(el)
+    tb["items"] = [t for t in tb["items"] if t.get("id") != src]
+
+
+def _merge_same_tag(el):
+    out = []
+    for a, z, t in sorted(el.tags, key=lambda sp: (sp[2], sp[0])):
+        if out and out[-1][2] == t and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], z)
+        else:
+            out.append([a, z, t])
+    tags_set(el, out)
+
+
+def _clean_tag_spans(spans, n):
+    out = []
+    for sp in spans or []:
+        try:
+            a, z, t = int(sp[0]), int(sp[1]), str(sp[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        a, z = max(0, a), min(n, z)
+        if z > a and [a, z, t] not in out:
+            out.append([a, z, t])
+    out.sort(key=lambda sp: (sp[0], sp[1]))
+    return out
+
+
+def tags_set(el, spans):
+    el.tags = _clean_tag_spans(spans, len(el.text))
+    el.tsnap = el.text if el.tags else None
+
+
+def settle_tags(elements):
+    for el in elements:
+        tags_set(el, el.tags)
+
+
+def _map_tag_spans(spans, old, new):
+    if len(old) == len(new) and old.lower() == new.lower():
+        return spans
+    idx = [None] * len(old)
+    for tag, i1, i2, j1, _j2 in _edit_span(old, new):
+        if tag == "equal":
+            for k in range(i2 - i1):
+                idx[i1 + k] = j1 + k
+    out = []
+    for a, z, t in spans:
+        live = [idx[k] for k in range(max(0, a), min(len(old), z)) if idx[k] is not None]
+        if live:
+            out.append([min(live), max(live) + 1, t])
+    return out
+
+
+def track_tags(elements):
+    for el in elements:
+        if not el.tags:
+            el.tsnap = None
+            continue
+        spans = el.tags
+        if el.tsnap is not None and el.tsnap != el.text:
+            spans = _map_tag_spans(spans, el.tsnap, el.text)
+        tags_set(el, spans)
+
+
+def tags_head(el, off):
+    return [[a, min(z, off), t] for a, z, t in el.tags if a < off]
+
+
+def tags_tail(el, off):
+    return [[max(a, off) - off, z - off, t] for a, z, t in el.tags if z > off]
+
+
+def tags_slice(el, a, z):
+    return [[max(s, a) - a, min(e, z) - a, t] for s, e, t in el.tags if e > a and s < z]
+
+
+def tag_apply(el, a, z, tid):
+    seg = el.text[a:z]
+    a += len(seg) - len(seg.lstrip())
+    z -= len(seg) - len(seg.rstrip())
+    if z <= a:
+        return False
+    keep = []
+    for sp in el.tags:
+        if sp[2] == tid and sp[0] <= z and sp[1] >= a:
+            a, z = min(a, sp[0]), max(z, sp[1])
+        else:
+            keep.append(sp)
+    keep.append([a, z, tid])
+    tags_set(el, keep)
+    return True
+
+
+def tag_remove(el, a, z, tid=None):
+    out, changed = [], False
+    for sp in el.tags:
+        if (tid is not None and sp[2] != tid) or sp[1] <= a or sp[0] >= z:
+            out.append(sp)
+            continue
+        changed = True
+        if sp[0] < a:
+            out.append([sp[0], a, sp[2]])
+        if sp[1] > z:
+            out.append([z, sp[1], sp[2]])
+    tags_set(el, out)
+    return changed
+
+
+def tags_at(el, off):
+    return [sp for sp in el.tags if sp[0] <= off <= sp[1]]
+
+
+def tag_find_text(elements, text, skip=None, whole_word=True):
+    text = " ".join((text or "").split())
+    if not text:
+        return []
+    pat = re.compile((r"(?<!\w)" if whole_word else "") + r"\s+".join(map(re.escape, text.split()))
+                     + (r"(?!\w)" if whole_word else ""), re.I)
+    out = []
+    for i, el in enumerate(elements):
+        if el.kind == IMAGE or (skip and skip[i]):
+            continue
+        out.extend((i, m.start(), m.end()) for m in pat.finditer(el.text))
+    return out
+
+
+def tag_occurrences(elements, tb):
+    n = collections.Counter()
+    for el in elements:
+        for sp in el.tags:
+            n[sp[2]] += 1
+    return n
+
+
+def tag_report_text(elements, meta):
+    tb = (meta or {}).get("tags")
+    title = (meta.get("title") or "Untitled") if meta else "Untitled"
+    out = ["TAG REPORT  -  " + title, "=" * 70]
+    if not isinstance(tb, dict) or not any(sp for el in elements for sp in el.tags):
+        return "\n".join(out + ["", "Nothing in this script has been tagged."]) + "\n"
+    nums, omitted, _r = analyze(elements, omit_thru(meta))
+    lay = paginate(elements, meta=meta, include_empty=False)
+    page_of = {}
+    for pi, page in enumerate(lay.pages):
+        for ln in page:
+            if ln.src is not None and ln.src not in page_of:
+                page_of[ln.src] = lay.page_labels[pi] if pi < len(lay.page_labels) else str(pi + 1)
+    where, scene_label, scene_head, scene_page = {}, "", "", ""
+    for i, el in enumerate(elements):
+        if nums[i] is not None:
+            scene_label, scene_head = el.snum or str(nums[i]), el.text.strip().upper()
+            scene_page = page_of.get(i, "")
+        where[i] = (scene_label, scene_head, scene_page)
+    items = {t["id"]: t for t in tb["items"]}
+    cats = {c["id"]: c for c in tb["cats"]}
+    hits = collections.defaultdict(list)
+    for i, el in enumerate(elements):
+        if omitted[i]:
+            continue
+        for a, z, tid in el.tags:
+            if tid in items:
+                hits[tid].append((i, el.text[a:z]))
+
+    def scene_refs(lst):
+        seen, refs = set(), []
+        for i, _txt in lst:
+            lab, _h, _pg = where[i]
+            pg = page_of.get(i, "")
+            key = (lab, pg)
+            if key not in seen:
+                seen.add(key)
+                refs.append(("Sc " + lab if lab else "Before 1st scene") + (f" p.{pg}" if pg else ""))
+        return refs
+
+    out += ["", "BY CATEGORY", "-" * 70]
+    for cat in tb["cats"]:
+        mine = [t for t in tb["items"] if t["cat"] == cat["id"] and hits.get(t["id"])]
+        if not mine:
+            continue
+        out += ["", cat["name"].upper()]
+        for t in sorted(mine, key=lambda t: t["name"].casefold()):
+            lst = hits[t["id"]]
+            out.append(f"  {t['name']}  ({len(lst)})")
+            out.extend(textwrap.wrap("; ".join(scene_refs(lst)), 64, initial_indent="      ",
+                                     subsequent_indent="      "))
+    out += ["", "", "BY SCENE", "-" * 70]
+    by_scene = collections.OrderedDict()
+    for i in sorted({i for lst in hits.values() for i, _t in lst}):
+        by_scene.setdefault(where[i][:3], set()).add(i)
+    for (lab, head, pg), idxs in by_scene.items():
+        out += ["", (f"Scene {lab}  {head}" if lab else "Before the first scene") + (f"  (p. {pg})" if pg else "")]
+        per_cat = collections.defaultdict(list)
+        for tid, lst in hits.items():
+            if any(i in idxs for i, _t in lst):
+                n = sum(1 for i, _t in lst if i in idxs)
+                nm = items[tid]["name"] + (f" x{n}" if n > 1 else "")
+                per_cat[items[tid]["cat"]].append(nm)
+        for cat in tb["cats"]:
+            if per_cat.get(cat["id"]):
+                out.extend(textwrap.wrap(", ".join(sorted(per_cat[cat["id"]], key=str.casefold)), 62,
+                                         initial_indent=f"  {cat['name']}: ", subsequent_indent="      "))
+    return "\n".join(out) + "\n"
 
 
 def clear_revision_marks(elements):
@@ -4625,6 +4930,8 @@ def report_text(kind, elements, meta) -> str:
         return report_plain(kind, elements, meta)
     if kind == "stats":
         return stats_text(script_stats(elements, meta))
+    if kind == "tags":
+        return tag_report_text(elements, meta)
     lay = paginate(elements, meta=meta, include_empty=False)
     all_elements = elements
     _n, _om, _runs = analyze(elements)
@@ -4692,7 +4999,7 @@ def report_text(kind, elements, meta) -> str:
 
 REPORT_KINDS = [("cast", "Cast List"), ("sets", "Set List (INT / EXT locations)"),
                 ("daynight", "Day / Night Breakdown"), ("scenelist", "Scene List"),
-                ("stats", "Script Statistics"), ("notes", "Script Notes")]
+                ("stats", "Script Statistics"), ("notes", "Script Notes"), ("tags", "Tag Report")]
 REPORT_DEFAULT = ("cast", "sets", "daynight")
 _TOD_MAP = {"DAY": "DAY", "MORNING": "DAY", "AFTERNOON": "DAY", "NOON": "DAY", "MIDDAY": "DAY", "DAYTIME": "DAY",
             "NIGHT": "NIGHT", "MIDNIGHT": "NIGHT", "NIGHTTIME": "NIGHT",
@@ -4863,7 +5170,7 @@ def build_report(kind, elements, meta=None):
     width, _m = _report_width()
     label = dict(REPORT_KINDS).get(kind, kind)
     rpt = _Report(label, (meta.get("title") or "Untitled"), width)
-    if kind in ("stats", "notes"):
+    if kind in ("stats", "notes", "tags"):
         for ln in report_text(kind, elements, meta).split("\n"):
             rpt.text(ln) if len(ln) > width else rpt.lines.append(([(0, ln, False)] if ln else [], None))
         return rpt
@@ -5272,6 +5579,10 @@ def to_osf(elements, meta) -> bytes:
             pa["kw_sub"] = "1"
         if e.snum:
             pa["kw_snum"] = e.snum
+        if e.uid:
+            pa["kw_uid"] = e.uid
+        if e.tags:
+            pa["kw_tags"] = json.dumps(e.tags, separators=(",", ":"))
         if e.plock:
             pa["kw_plock"], pa["kw_plockc"] = e.plock, str(e.plock_c)
         if e.kind == IMAGE and isinstance(e.img, dict):
@@ -5416,6 +5727,12 @@ def from_osf(data: bytes):
         e.omit = p.get("kw_omit") == "1"
         e.sub = kind == SCENE and p.get("kw_sub") == "1"
         e.snum = p.get("kw_snum") or ""
+        e.uid = p.get("kw_uid") or ""
+        if p.get("kw_tags"):
+            try:
+                e.tags = json.loads(p.get("kw_tags"))
+            except ValueError:
+                e.tags = []
         e.plock = p.get("kw_plock") or ""
         try:
             e.plock_c = int(p.get("kw_plockc") or 0)
@@ -5428,6 +5745,7 @@ def from_osf(data: bytes):
                 pass
         elements.append(e)
     settle_revisions(elements)
+    settle_tags(elements)
     settle_locks(elements, meta)
     return elements, meta
 
