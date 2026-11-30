@@ -853,6 +853,7 @@ def _view_icon(key, size):
 
 
 _ui_scale_cache = []
+_dpi_scale_cache = []
 
 
 def _system_dpi_scale():
@@ -873,20 +874,42 @@ def _system_dpi_scale():
 
 
 def ui_scale(win=None):
+    """Factor that turns a logical size into bitmap pixels (as in the classic app: the window's
+    content scale factor on every platform).  Pass the real main window as `win` to re-probe."""
+    if win is not None:
+        _ui_scale_cache.clear()
+    if not _ui_scale_cache:
+        sf = 1.0
+        try:
+            tmp = None
+            if win is None:
+                win = wx.GetApp().GetTopWindow() if wx.GetApp() else None
+            if win is None:
+                tmp = win = wx.Frame(None)
+            sf = float(win.GetContentScaleFactor())
+            if tmp is not None:
+                tmp.Destroy()
+        except Exception:
+            try:
+                sf = wx.Display().GetPPI().x / 96.0 if sys.platform == "win32" else 1.0
+            except Exception:
+                sf = 1.0
+        _ui_scale_cache.append(max(1.0, sf))
+    return _ui_scale_cache[0]
+
+
+def dpi_scale():
     """Factor that turns a logical (DIP) size into bitmap pixels.
 
     macOS / GTK3 use logical window coordinates, so the factor is the backing-store scale (2.0 on
     Retina) and bitmaps carry a scale factor.  Windows coordinates are already physical pixels and
     GetContentScaleFactor() is always 1.0 there, so the factor must come from the DPI instead.
-    Pass the real main window as `win` so the scale of the monitor it is on is used."""
-    if win is not None:
-        _ui_scale_cache.clear()
-    if not _ui_scale_cache:
+    Only used for agw's fixed pixel metrics (see metric_scale); bitmaps use ui_scale()."""
+    if not _dpi_scale_cache:
         sf, tmp, ok = 1.0, None, False
         try:
-            if win is None:
-                app = wx.GetApp()
-                win = app.GetTopWindow() if app else None
+            app = wx.GetApp()
+            win = app.GetTopWindow() if app else None
             if win is None:
                 tmp = win = wx.Frame(None)
             if sys.platform == "win32":
@@ -907,14 +930,14 @@ def ui_scale(win=None):
         sf = max(1.0, sf)
         if not ok:
             return sf          # a failed probe is never cached
-        _ui_scale_cache.append(sf)
-    return _ui_scale_cache[0]
+        _dpi_scale_cache.append(sf)
+    return _dpi_scale_cache[0]
 
 
 def metric_scale():
     """Scale for fixed pixel metrics (paddings, borders, scroll buttons) inside agw's art provider.
     Only Windows needs it: elsewhere window coordinates are logical and the OS scales them."""
-    return ui_scale() if sys.platform == "win32" else 1.0
+    return dpi_scale() if sys.platform == "win32" else 1.0
 
 
 def phys(size):
@@ -922,9 +945,8 @@ def phys(size):
 
 
 def hidpi(bmp, size):
-    # Windows bitmaps are plain physical-pixel bitmaps; macOS / GTK3 need the scale factor attached.
     sf = ui_scale()
-    if sys.platform != "win32" and sf > 1.0 and hasattr(bmp, "SetScaleFactor"):
+    if sf > 1.0 and hasattr(bmp, "SetScaleFactor"):
         bmp.SetScaleFactor(sf)
     return bmp
 
@@ -11648,10 +11670,12 @@ class MainFrame(wx.Frame):
         try:
             if not self.IsShown() or self.GetSizer() is None or getattr(self, "tb", None) is None:
                 _ui_scale_cache.clear()
+                _dpi_scale_cache.clear()
                 _icon_cache.clear()
                 return
             before = _ui_scale_cache[0] if _ui_scale_cache else None
             _ui_scale_cache.clear()
+            _dpi_scale_cache.clear()
             _icon_cache.clear()
             now = ui_scale(self)
             if before is not None and abs(before - now) < 0.01 and not getattr(self, "_force_icon_rebuild", False):
